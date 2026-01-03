@@ -28,3 +28,10 @@ export class ChatDatabase extends Dexie {
 }
 
 export declare const db: ChatDatabase
+
+export declare function createChat(title?: string): Promise<number>
+export declare function getChat(id: number): Promise<Chat | undefined>
+export declare function getChatMessages(chatId: number): Promise<Message[]>
+export declare function saveMessage(chatId: number, role: string, content: string): Promise<Message>
+export declare function updateChatTitle(chatId: number, title: string): Promise<void>
+export declare function deleteChat(chatId: number): Promise<void>
