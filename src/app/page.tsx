@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useTransition } from 'react'
 import { useChat } from '@ai-sdk/react'
-import { db, createChat, getChatMessages, saveMessage, deleteChat, updateChatTitle } from '../lib/db'
+import { db, createChat, getChatMessages, saveMessage, deleteChat, updateChatTitle } from '../lib/db.js'
 import { useRouter } from 'next/navigation'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { SendHorizontal, MinusCircle } from 'lucide-react'
@@ -14,18 +14,21 @@ export default function Chat() {
   const router = useRouter()
   const chatThreadRef = useRef<HTMLDivElement>(null)
   const hasInitialized = useRef(false)
+  const activeChatIdRef = useRef<number | null>(null)
   const [, startTransition] = useTransition()
 
   const [currentChatId, setCurrentChatId] = useState<number | null>(null)
 
   const fetchedChats = useLiveQuery(() =>
-    // @ts-expect-error - Dexie tables are dynamically created
-    db.chats.orderBy('createdAt').reverse().toArray(),)
+    db.chats.orderBy('createdAt').reverse().toArray() as any,)
 
   const currentChat = useLiveQuery(
-    // @ts-expect-error - Dexie tables are dynamically created
-    () => db.chats.get(Number(currentChatId)), [currentChatId],
+    () => (db.chats.get(Number(currentChatId)) as any), [currentChatId],
   )
+
+  useEffect(() => {
+    activeChatIdRef.current = currentChatId
+  }, [currentChatId])
 
   const {
     messages,
@@ -35,9 +38,11 @@ export default function Chat() {
     setMessages,
     isLoading,
   } = useChat({
+    api: '/api/chat',
     onFinish: async (message) => {
-      if (currentChatId && message.role === 'assistant') {
-        await saveMessage(currentChatId, message.role, message.content)
+      const chatId = activeChatIdRef.current
+      if (chatId && message.role === 'assistant') {
+        await saveMessage(chatId, message.role, message.content)
       }
     }
   })
@@ -55,13 +60,12 @@ export default function Chat() {
 
   const initializeNewChat = useCallback(async () => {
     await createChat('New Chat')
-    // @ts-expect-error - Dexie tables are dynamically created
-    const chats = await db.chats.toArray()
+    const chats = await (db.chats.toArray() as any)
     const lastChat = chats[chats.length - 1]
-    if (lastChat) navigateToChat(lastChat.id)
+    if (lastChat && lastChat.id) navigateToChat(lastChat.id)
   }, [navigateToChat])
 
-  const generateTitle = async (message: string) => {
+  const generateTitle = async (message: string, chatId: number) => {
     try {
       const response = await fetch('/api/generate-title', {
         method: 'POST',
@@ -72,8 +76,8 @@ export default function Chat() {
       if (!response.ok) throw new Error('Failed to generate title')
 
       const { title } = await response.json()
-      if (title && currentChatId) {
-        await updateChatTitle(currentChatId, title)
+      if (title) {
+        await updateChatTitle(chatId, title)
       }
     } catch (error) {
       console.error('Error generating title', error)
@@ -102,10 +106,17 @@ export default function Chat() {
   useEffect(() => {
     const loadChatMessages = async() => {
       try {
-        if (currentChatId) {
-          const loadedMessages = await getChatMessages(currentChatId)
-          setMessages(loadedMessages)
+        if (!currentChatId) {
+          setMessages([])
+          return
         }
+
+        const loadedMessages = await getChatMessages(currentChatId)
+        setMessages(loadedMessages.map((msg: any) => ({
+          id: String(msg.id),
+          role: msg.role,
+          content: msg.content
+        })))
       } catch (error) {
         console.error('Failed to load messages', error)
       }
@@ -125,14 +136,25 @@ export default function Chat() {
 
     if (!input.trim()) return
 
-    const messages = await getChatMessages(currentChatId)
+    const currentInput = input
+    let chatId = currentChatId
+
+    if (!chatId) {
+      chatId = await createChat('New Chat')
+      activeChatIdRef.current = chatId
+      navigateToChat(chatId)
+    }
+
+    const messages = await getChatMessages(chatId)
     const isFirstMessage = messages.length === 0
 
-    await saveMessage(currentChatId,'user',input)
+    // Save to database first
+    await saveMessage(chatId,'user', currentInput)
 
-    if(isFirstMessage) generateTitle(input)
+    if(isFirstMessage) generateTitle(currentInput, chatId)
 
-    handleSubmit()
+    // Then submit to API
+    await handleSubmit(e)
   }
 
   const handleDeleteChat = useCallback(
@@ -142,6 +164,7 @@ export default function Chat() {
       if (window.confirm('Are you sure you want to delete this chat?')){
         await deleteChat(currentChatId)
         router.push('/')
+        activeChatIdRef.current = null
         setCurrentChatId(null)
       }
     }, [currentChatId, router])
@@ -202,4 +225,3 @@ export default function Chat() {
       </div>
     )
     }
-

@@ -1,22 +1,32 @@
-import { createOpenAI} from '@ai-sdk/openai'
+import { google } from '@ai-sdk/google'
 import {streamText} from 'ai'
 
 export const maxDuration = 30
 
 export async function POST(req)
 {
-    const {messages} = await req.json()
+    try {
+        const {messages} = await req.json()
 
-    const openai = createOpenAI ({
-        baseURL: 'https://models.inference.ai.azure.com',
-        apiKey: process.env.GITHUB_TOKEN
-    })
+        if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
+            return new Response(JSON.stringify({ error: 'GOOGLE_GENERATIVE_AI_API_KEY not configured' }), { 
+                status: 500,
+                headers: { 'Content-Type': 'application/json' }
+            })
+        }
 
-    const result = streamText({
-        model: openai('gpt-4o'),
-        system: 'You are a helpful assistant named Lexi.' , 
-        messages,
-    })
+        const result = await streamText({
+            model: google('gemini-2.5-flash'),
+            system: 'You are a helpful assistant named Lexi.' , 
+            messages,
+        })
 
-    return (await result).toDataStreamResponse()
+        return result.toDataStreamResponse()
+    } catch (error) {
+        console.error('Chat API error:', error)
+        return new Response(JSON.stringify({ error: 'Failed to process chat' }), { 
+            status: 500,
+            headers: { 'Content-Type': 'application/json' }
+        })
+    }
 }
